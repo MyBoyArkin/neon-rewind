@@ -3,7 +3,10 @@
 #include <pspctrl.h>
 #include <pspgu.h>
 #include <pspgum.h>
-#include <pspdebug.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+#include <ctype.h>
 #include <pspaudiolib.h>
 #include <math.h>
 PSP_MODULE_INFO("NeonRewind",0,1,0);
@@ -52,6 +55,24 @@ static void box(float x,float y,float z,float w,float h,float d,unsigned c){
  quad(a,y,b,w,0,0,0,h,0,shade(c,.75f)); quad(a,y,b+d,w,0,0,0,h,0,shade(c,.75f));
  quad(a,y,b,0,0,d,0,h,0,shade(c,.55f)); quad(a+w,y,b,0,0,d,0,h,0,shade(c,.55f));
 }
+/* text is drawn by the GPU so emulators show it */
+static void text(int col,int row,const char*fmt,...){
+ static const char keys[]="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:!?-/'()<>[]|+";
+ static const unsigned short f[]={025755,065656,034443,065556,074647,074644,034553,055755,072227,011152,055655,044447,057755,065555,025552,065644,025573,065655,034216,072222,055557,055552,055775,055255,055222,071247,
+ 075557,026227,061247,061216,055711,074616,034757,071222,075757,075716,
+ 000002,000024,002020,022202,061202,000700,011244,022000,012221,042224,012421,042124,064446,031113,022222,002720};
+ char buf[96]; va_list ap; va_start(ap,fmt); vsnprintf(buf,sizeof buf,fmt,ap); va_end(ap);
+ for(int i=0;buf[i];i++){
+  const char*k=strchr(keys,toupper((unsigned char)buf[i])); if(!k)continue;
+  for(int sh=1;sh>=0;sh--)for(int b=0;b<15;b++)if(f[k-keys]>>(14-b)&1){
+   V*p=sceGuGetMemory(2*sizeof(V));
+   float px=col*7+i*7+b%3*2+sh,py=row*8+b/3*2+sh;
+   unsigned c=sh?0xff000000:0xffffffff;
+   p[0]=(V){c,px,py,0}; p[1]=(V){c,px+2,py+2,0};
+   sceGuDrawArray(GU_SPRITES,GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,2,0,p);
+  }
+ }
+}
 static void skater(float x,float y,float z,float yaw,float pitch,float roll,unsigned shirt,unsigned hair,float ph,float cr,float grab,int board){
  ScePspFVector3 t={x,y+.8f,z}; float s=sinf(ph)*.25f;
  sceGumMatrixMode(GU_MODEL); sceGumLoadIdentity();
@@ -64,6 +85,14 @@ static void skater(float x,float y,float z,float yaw,float pitch,float roll,unsi
  if(board) box(0,-.8f,0,.5f,.08f,1.3f,0xffc020ff);
  box(0,-.18f-cr,0,.56f,.6f,.32f,shirt);
  box(0,.43f-cr,0,.32f,.32f,.32f,0xff6090d0);
+ box(0,-.08f-cr,-.25f,.38f,.42f,.18f,0xff20e0a0);
+ box(0,.14f-cr,0,.58f,.07f,.34f,0xffffffff);
+ box(0,.84f-cr,.08f,.16f,.14f,.16f,hair);
+ for(int i=-1;i<=1;i+=2){
+  box(i*.2f,.5f-cr,0,.1f,.2f,.2f,0xffffe000);
+  box(i*.08f,.57f-cr,.17f,.06f,.06f,.02f,0xff100810);
+  box(i*.18f,-.45f,s*i+.07f,.23f,.13f,.14f,0xff404048);
+ }
  box(0,.72f-cr,-.03f,.4f,.15f,.42f,hair);
  sceGumLoadIdentity();
 }
@@ -89,6 +118,37 @@ static const char*DN[4]={"BOLT","STAR","CROWN","EYE"};
 static const unsigned PC[4]={0xffff30ff,0xffffe000,0xff20ff60,0xff10c0ff};
 static const char*TN[4]={"360 SPIN","BACKFLIP","METHOD GRAB","CORKSCREW"};
 
+static void rect(float x,float y,float w,float h,unsigned t,unsigned b){
+ V*p=sceGuGetMemory(4*sizeof(V));
+ p[0]=(V){t,x,y,0};p[1]=(V){t,x+w,y,0};p[2]=(V){b,x,y+h,0};p[3]=(V){b,x+w,y+h,0};
+ sceGuDrawArray(GU_TRIANGLE_STRIP,GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,4,0,p);
+}
+static void sky(void){
+ static const char hw[]={14,22,28,31,31,28,22};
+ sceGuDisable(GU_DEPTH_TEST);sceGuDisable(GU_FOG);sceGuShadeModel(GU_SMOOTH);
+ rect(0,0,480,45,0xff401828,0xff8040a0);rect(0,45,480,45,0xff8040a0,0xff6050c0);
+ for(int i=0;i<7;i++)rect(370-hw[i],10+i*9,hw[i]*2,8-i,0xff40e0ff-i*0x001800,0xff40e0ff-i*0x001800);
+ sceGuEnable(GU_DEPTH_TEST);sceGuEnable(GU_FOG);
+}
+static void city(void){
+ for(int i=0;i<N(B);i++){
+  float w=B[i].w,d=B[i].d,h=B[i].h; if(h<4.5f||w<2)continue;
+  for(float wy=3.5f;wy<h-1.2f;wy+=1.5f)for(int s=-1;s<=1;s+=2){
+   for(float u=-w/2+.8f;u<w/2-1;u+=1.8f)quad(B[i].x+u,wy,B[i].z+s*(d/2+.04f),1,0,0,0,.9f,0,((int)(u*7+wy*3+i)&3)?0xff80e0ff:0xff402830);
+   for(float u=-d/2+.8f;u<d/2-1;u+=1.8f)quad(B[i].x+s*(w/2+.04f),wy,B[i].z+u,0,0,1,0,.9f,0,((int)(u*5+wy*7+i)&3)?0xffffd060:0xff402830);
+  }
+ }
+ for(int k=-44;k<=44;k+=8){
+  float h=7+((k+44)*5/8)%11;
+  for(int s=-1;s<=1;s+=2){
+   box(k,0,s*49,6,h,4,0xff502038);box(k,h*.7f,s*49,6.2f,.3f,4.2f,PC[(k+44)/8%4]);
+   box(s*49,0,k,4,h,6,0xff582840);box(s*49,h*.5f,k,4.2f,.3f,6.2f,PC[(k+44)/8%4]);
+  }
+ }
+ for(int t=-40;t<40;t+=5){quad(t,.05f,-.12f,2.5f,0,0,0,0,.25f,0xff30d0ff);quad(-.12f,.05f,t,.25f,0,0,0,0,2.5f,0xff30d0ff);}
+ static const float L[8][2]={{-8,8},{8,8},{-8,-8},{10,-13},{24,12},{-24,4},{24,-6},{4,36}};
+ for(int i=0;i<8;i++){box(L[i][0],0,L[i][1],.15f,4,.15f,0xff302028);box(L[i][0],4,L[i][1],.9f,.25f,.9f,PC[i%4]);}
+}
 static struct{int magic,rep,mission,tapes,tagged,board;unsigned char des[5],col[5];unsigned long long paint[5];}sv={0x4E454F4E};
 static unsigned long long stencil(int d){unsigned long long m=0;for(int j=0;j<8;j++)for(int i=0;i<8;i++)if(D[d][j]&(0x80>>i))m|=1ULL<<(j*8+i);return m;}
 static int blocked(float x,float z,float y){for(int i=0;i<N(B);i++)if(fabsf(x-B[i].x)<B[i].w/2+.3f&&fabsf(z-B[i].z)<B[i].d/2+.3f&&y<B[i].h-.35f)return 1;return fabsf(x)>44||fabsf(z)>44;}
@@ -103,9 +163,9 @@ static void add(int p){combo+=p;mult++;idle=0;}
 static void finish(void){say(outro[sv.mission]);sv.mission++;sv.rep+=500;active=0;}
 
 int main(void){
- SceCtrlData pad; unsigned old=0; void*draw=0; int frame=0;
+ msgt=15;
+ SceCtrlData pad; unsigned old=0; int frame=0;
  int th=sceKernelCreateThread("cb",cbthread,0x11,0xFA0,0,0); if(th>=0)sceKernelStartThread(th,0,0);
- pspDebugScreenInitEx(0,PSP_DISPLAY_PIXEL_FORMAT_8888,0);
  sceGuInit(); sceGuStart(GU_DIRECT,list);
  sceGuDrawBuffer(GU_PSM_8888,(void*)0,512); sceGuDispBuffer(480,272,(void*)0x88000,512); sceGuDepthBuffer((void*)0x110000,512);
  sceGuOffset(2048-240,2048-136); sceGuViewport(2048,2048,480,272); sceGuScissor(0,0,480,272); sceGuEnable(GU_SCISSOR_TEST);
@@ -193,6 +253,7 @@ int main(void){
 
   sceGuStart(GU_DIRECT,list);
   sceGuClearColor(0xff6050c0); sceGuClearDepth(0); sceGuClear(GU_COLOR_BUFFER_BIT|GU_DEPTH_BUFFER_BIT);
+  sky();
   sceGumMatrixMode(GU_PROJECTION); sceGumLoadIdentity(); sceGumPerspective(62,480.f/272,.5f,200);
   sceGumMatrixMode(GU_VIEW); sceGumLoadIdentity();
   ScePspFVector3 eye,at={x,y+1.2f,z},up={0,1,0};
@@ -207,6 +268,7 @@ int main(void){
   }
   for(int i=0;i<N(B);i++){box(B[i].x,0,B[i].z,B[i].w,B[i].h,B[i].d,B[i].c);
    box(B[i].x,B[i].h-.5f,B[i].z,B[i].w+.1f,.2f,B[i].d+.1f,PC[i%4]);}
+  city();
   for(int i=0;i<N(R);i++){const float*r=R[i];box((r[0]+r[2])/2,r[4]-.12f,(r[1]+r[3])/2,r[2]-r[0]+.15f,.12f,r[3]-r[1]+.15f,0xffffff80);
    box(r[0],0,r[1],.15f,r[4],.15f,0xff808080);box(r[2],0,r[3],.15f,r[4],.15f,0xff808080);}
   for(int s=0;s<5;s++){const float*q=S[s];float rx=q[4],rz=-q[3];unsigned long long m=stencil(sv.des[s]);
@@ -223,20 +285,21 @@ int main(void){
    float yaw=a,pitch=spd*.015f,roll=-ax*spd*.02f,cr=0,gr=0,w=tt*6.2832f;
    if(trick==1)yaw+=w; if(trick==2)pitch=-w; if(trick==3){gr=sinf(tt*3.1416f);roll=gr*.7f;cr=gr*.2f;} if(trick==4){roll=w;yaw+=w/2;}
    if(grind>=0){cr=.2f;roll=bal*.6f;} if(manual)pitch=-.25f+bal*.4f; if(walls>0&&walls<1)roll=.7f; if(bail>0)pitch=-1.5f;
+   quad(x-.4f,ground(x,z,y)+.06f,z-.4f,.8f,0,0,0,0,.8f,0xff201420);
    skater(x,y,z,yaw,pitch,roll,sv.mission>=2?0xff20e0ff:0xffe08020,0xff2030e0,phase,cr,gr,sv.board);
   }
+  sceGuDisable(GU_DEPTH_TEST); sceGuDisable(GU_FOG);
+  text(1,1,"REP %d  CREW LV %d  TAPES %d/8  %s",sv.rep,1+sv.mission,__builtin_popcount(sv.tapes),x<0?(z<0?"ROOFTOPS":"DOWNTOWN"):(z<0?"INDUSTRIAL":"SHOPS"));
+  text(1,3,"TRICK: %s",TN[sel]);
+  if(combo){text(1,5,"COMBO %d x%d",combo,mult);}
+  if(grind>=0||manual){text(24,26,"[----------|----------]");text(35+(int)(bal*10),26,"O");}
+  if(active&&sv.mission==2){text(50,4,"TIME %d",(int)timer);}
+  if(spray>=0){text(1,30,"%s  <>design  Up:color  Square:spray  O:exit",DN[sv.des[spray]]);}
+  if(msgt>0){text(1,32,"%s",msg);}
+  if(paused){const char*m[4]={"RESUME","SAVE","LOAD","QUIT"};for(int i=0;i<4;i++){text(29,13+i*2,"%c %s",i==item?'>':' ',m[i]);}}
+  sceGuEnable(GU_DEPTH_TEST); sceGuEnable(GU_FOG);
   sceGuFinish(); sceGuSync(0,0);
-
-  pspDebugScreenSetOffset((int)draw); pspDebugScreenSetTextColor(0xffffffff); pspDebugScreenSetXY(1,1);
-  pspDebugScreenPrintf("REP %d  CREW LV %d  TAPES %d/8  %s",sv.rep,1+sv.mission,__builtin_popcount(sv.tapes),x<0?(z<0?"ROOFTOPS":"DOWNTOWN"):(z<0?"INDUSTRIAL":"SHOPS"));
-  pspDebugScreenSetXY(1,2); pspDebugScreenPrintf("TRICK: %s",TN[sel]);
-  if(combo){pspDebugScreenSetXY(1,4);pspDebugScreenPrintf("COMBO %d x%d",combo,mult);}
-  if(grind>=0||manual){pspDebugScreenSetXY(24,26);pspDebugScreenPrintf("[----------|----------]");pspDebugScreenSetXY(35+(int)(bal*10),26);pspDebugScreenPrintf("O");}
-  if(active&&sv.mission==2){pspDebugScreenSetXY(50,4);pspDebugScreenPrintf("TIME %d",(int)timer);}
-  if(spray>=0){pspDebugScreenSetXY(1,30);pspDebugScreenPrintf("%s  <>design  Up:color  Square:spray  O:exit",DN[sv.des[spray]]);}
-  if(msgt>0){pspDebugScreenSetXY(1,32);pspDebugScreenPrintf("%s",msg);}
-  if(paused){const char*m[4]={"RESUME","SAVE","LOAD","QUIT"};for(int i=0;i<4;i++){pspDebugScreenSetXY(29,13+i*2);pspDebugScreenPrintf("%c %s",i==item?'>':' ',m[i]);}}
-  sceDisplayWaitVblankStart(); sceDisplayWaitVblankStart(); draw=sceGuSwapBuffers();
+  sceDisplayWaitVblankStart(); sceDisplayWaitVblankStart(); sceGuSwapBuffers();
  }
  pspAudioEnd(); sceGuTerm(); sceKernelExitGame(); return 0;
 }
